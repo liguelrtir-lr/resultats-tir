@@ -6,7 +6,7 @@
   est interdite sans l'autorisation écrite préalable de l'auteur (Code de la propriété
   intellectuelle, art. L.122-4 et L.335-2). Voir le fichier LICENCE.
 -->
-<!-- LIGUE LR — version v3.26 — 03/11/2026 — sécurité : affichage en texte simple ; une session QR anonyme ne vaut plus connexion admin -->
+<!-- LIGUE LR — version v3.27 — 05/12/2026 — Import Résultats : PDF « Liste des résultats » ISIS lu directement (licence, épreuve, séries) -->
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
@@ -637,7 +637,7 @@
             </div>
         </div>
         <div class="header-actions">
-            <span class="version-tag">v3.26</span>
+            <span class="version-tag">v3.27</span>
             <button type="button" id="btnToggleImport" class="btn-toggle-import">
                 <span>🪄</span> Import Tireurs
             </button>
@@ -682,7 +682,11 @@
         <div class="import-hint">
             Pour renseigner d'un coup les scores d'un logiciel de résultats externe (CSV, Excel ou PDF),
             pour des tireurs <strong>déjà présents</strong> dans la liste ci-dessous.<br>
-            <strong>Une ligne par tireur</strong>, colonnes séparées par tabulation, point-virgule ou virgule —
+            <strong>Fichier Excel avec titres de colonnes</strong> (recommandé) : les colonnes sont repérées par leur titre —
+            <strong>Nom</strong>, <strong>Prénom</strong>, et si présentes <strong>N° licence</strong>, <strong>Epr.</strong> (code épreuve),
+            <strong>Série 1…Série 10</strong>, <strong>Total</strong> — peu importe leur ordre. Le tireur est retrouvé par sa licence
+            (sinon par nom + prénom), et le code épreuve sert à choisir le bon engagement s'il en a plusieurs.<br>
+            <strong>Sans titres</strong> : une ligne par tireur, colonnes séparées par tabulation, point-virgule ou virgule —
             <strong>le Score doit être la dernière colonne</strong> (les autres colonnes entre Nom/Prénom et
             Score, s'il y en a, sont ignorées). Les tireurs non trouvés dans la liste seront signalés à la fin :
             ajoute-les d'abord à la main si besoin, puis relance l'import.
@@ -691,8 +695,8 @@
             <input type="checkbox" id="scoreImportHeader" style="width:auto;"> La 1ère ligne contient les titres de colonnes (à ignorer)
         </label>
         <div class="field" style="margin-bottom:12px;">
-            <label>Importer un fichier (.csv, .txt ou .pdf)</label>
-            <input type="file" id="scoreFileInput" accept=".csv,.txt,.pdf" onchange="handleScoreFileImport(event)">
+            <label>Importer un fichier (.xlsx, .csv, .txt ou .pdf)</label>
+            <input type="file" id="scoreFileInput" accept=".xlsx,.xls,.csv,.txt,.pdf" onchange="handleScoreFileImport(event)">
             <div id="scoreFileStatus" style="font-size:0.78rem; color:var(--text-dim); margin-top:5px;"></div>
         </div>
         <textarea id="scoreImportArea" rows="5" placeholder="DUPONT&#9;Jean&#9;95,5"></textarea>
@@ -997,9 +1001,8 @@
 
     // ─── Authentification ───
     auth.onAuthStateChanged(user => {
-        const estAdmin = user && !user.isAnonymous;   // v3.26 : la session anonyme du QR ne donne pas accès à la saisie
-        document.getElementById('loginOverlay').style.display = estAdmin ? 'none' : 'flex';
-        if (estAdmin && !listenersStarted) {
+        document.getElementById('loginOverlay').style.display = user ? 'none' : 'flex';
+        if (user && !listenersStarted) {
             listenersStarted = true;
             startDataListeners();
         }
@@ -1412,6 +1415,27 @@
         const status = document.getElementById('scoreFileStatus');
         status.textContent = 'Lecture du fichier…';
 
+        // v3.26 : fichier Excel → converti en lignes séparées par tabulation dans la zone de texte
+        if (/\.xlsx?$/i.test(file.name)) {
+            if (typeof XLSX === 'undefined') {
+                status.textContent = "La lecture des fichiers Excel n'a pas pu se charger (réseau). Réessaie dans un instant.";
+                return;
+            }
+            file.arrayBuffer().then(buf => {
+                const wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+                const sheet = wb.Sheets[wb.SheetNames[0]];
+                const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false });
+                const text = rows
+                    .filter(r => r.some(v => String(v).trim() !== ''))
+                    .map(r => r.map(v => String(v).replace(/[\t\r\n]+/g, ' ').trim()).join('\t'))
+                    .join('\n');
+                document.getElementById('scoreImportArea').value = text;
+                status.textContent = '✓ Fichier Excel chargé (' + Math.max(0, rows.length - 1) + ' ligne(s)) — vérifie puis lance l\'import.';
+            }).catch(e => { status.textContent = "Impossible de lire ce fichier Excel (" + (e.message || e) + ")."; });
+            event.target.value = '';
+            return;
+        }
+
         if (file.name.toLowerCase().endsWith('.pdf')) {
             if (typeof pdfjsLib === 'undefined') {
                 status.textContent = "⚠️ La lecture de PDF n'a pas pu se charger (réseau). Ouvre le PDF, sélectionne tout le texte (Ctrl/Cmd+A), copie-le, et colle-le directement dans la zone ci-dessous.";
@@ -1419,6 +1443,13 @@
             }
             extractPdfText(file)
                 .then(text => {
+                    // v3.27 : PDF « Liste des résultats » ISIS (FFTir) reconnu → tableau avec titres prêt à importer
+                    const isis = isisPdfToTable(text);
+                    if (isis) {
+                        document.getElementById('scoreImportArea').value = isis.text;
+                        status.textContent = `✓ Liste de résultats ISIS reconnue : ${isis.count} tireur(s) (licence, épreuve, séries, total) — tu peux lancer l'import.`;
+                        return;
+                    }
                     document.getElementById('scoreImportArea').value = text;
                     status.textContent = "⚠️ Texte extrait du PDF — la mise en page d'un PDF n'est jamais garantie, vérifie et corrige les colonnes ci-dessous avant de lancer l'import.";
                 })
@@ -1434,6 +1465,41 @@
             reader.onerror = () => { status.textContent = "Impossible de lire ce fichier."; };
             reader.readAsText(file, 'UTF-8');
         }
+    }
+
+    // v3.27 : reconnaît les lignes d'une « Liste des résultats » ISIS :
+    //   N° licence  NOM Prénom  Epr.  Cat.  Série 1 … Série n  Total
+    //   ex. « 82682007 AUBERT Julie 104 JF 90,8 93,7 98,4 92 94,3 96,5 565,7 »
+    // Le nom = mots tout en majuscules en tête, le prénom = le reste. Le dernier nombre = Total.
+    // Renvoie { text, count } (tableau séparé par tabulations, 1ère ligne = titres) ou null si rien de reconnu.
+    function isisPdfToTable(text) {
+        const out = []; let maxS = 0;
+        text.split(/\r?\n/).forEach(line => {
+            const l = line.replace(/\t/g, ' ').replace(/\s+/g, ' ').trim();
+            const m = l.match(/^(\d{6,9}) (.+?) (\d{3}) ([A-Z][A-Z0-9]{1,2}) ((?:\d+(?:[.,]\d+)? ?)+)$/);
+            if (!m) return;
+            const nums = m[5].trim().split(' ');
+            if (nums.length < 2) return;
+            const total = nums.pop();
+            const toks = m[2].split(' ');
+            let k = 0;
+            while (k < toks.length - 1 && toks[k] === toks[k].toUpperCase() && /[A-ZÀ-Ý]/.test(toks[k])) k++;
+            if (k === 0) k = 1;
+            const nom = toks.slice(0, k).join(' '), prenom = toks.slice(k).join(' ');
+            if (!prenom) return;
+            maxS = Math.max(maxS, nums.length);
+            out.push({ lic: m[1], nom, prenom, epr: m[3], cat: m[4], series: nums, total });
+        });
+        if (!out.length) return null;
+        const head = ['N° licence', 'Nom', 'Prénom', 'Epr.', 'Cat.'];
+        for (let i = 1; i <= maxS; i++) head.push('Série ' + i);
+        head.push('Total');
+        const lines = [head.join('\t')];
+        out.forEach(r => {
+            const s = r.series.slice(); while (s.length < maxS) s.push('');
+            lines.push([r.lic, r.nom, r.prenom, r.epr, r.cat, ...s, r.total].join('\t'));
+        });
+        return { text: lines.join('\n'), count: out.length };
     }
 
     // Extraction "best effort" du texte d'un PDF, en reconstituant des lignes à partir de la
@@ -1467,45 +1533,88 @@
             });
     }
 
+    // v3.26 : si la 1ère ligne contient les titres « Nom » et « Prénom », les colonnes sont repérées
+    // par leur titre (N° licence, Epr., Série 1…10, Total/Score) ; sinon ancien mode
+    // (Nom | Prénom | … | Score en dernière colonne).
     function processScoreImport() {
-        const raw = document.getElementById('scoreImportArea').value.trim();
-        if (!raw) return alert("Colle ou importe des données d'abord.");
-        const skipHeader = document.getElementById('scoreImportHeader').checked;
-        let lines = raw.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-        if (skipHeader) lines = lines.slice(1);
+        const raw = document.getElementById('scoreImportArea').value;
+        if (!raw.trim()) return alert("Colle ou importe des données d'abord.");
+        // on ne « trim » pas la ligne avant découpage : une 1ère cellule vide décalerait les colonnes
+        let rows = raw.split(/\r?\n/).filter(l => l.trim().length > 0).map(l => splitAuto(l).map(c => c.trim()));
+        if (!rows.length) return;
+
+        const head = rows[0].map(normHead);
+        const find = test => head.findIndex(test);
+        const iNom = find(h => h === 'nom');
+        const iPre = find(h => h === 'prenom');
+        const headerMode = iNom !== -1 && iPre !== -1;
+
+        let iLic = -1, iEpr = -1, iTot = -1;
+        const serieCols = [];
+        if (headerMode) {
+            iLic = find(h => h.indexOf('licence') !== -1 || /^no ?lic/.test(h));
+            iEpr = find(h => h === 'epr.' || h === 'epr' || h === 'epreuve' || h === 'code epreuve' || h === 'discipline');
+            iTot = find(h => h === 'total' || h === 'score' || h === 'total series' || h === 'total general');
+            head.forEach((h, i) => { const m = h.match(/^serie\s*(\d+)$/); if (m) serieCols.push({ n: +m[1], i }); });
+            serieCols.sort((a, b) => a.n - b.n);
+            rows = rows.slice(1);
+        } else if (document.getElementById('scoreImportHeader').checked) {
+            rows = rows.slice(1);
+        }
+
+        const num = v => { const x = parseFloat(String(v || '').replace(',', '.')); return isNaN(x) ? null : x; };
+        const normLic = v => String(v || '').replace(/\D/g, '').replace(/^0+/, '');
 
         let updated = 0;
-        const notFound = [];
+        const notFound = [], wrongEpr = [], ambiguous = [];
 
-        lines.forEach(line => {
-            const cols = splitAuto(line);
-            if (cols.length < 3) return; // au minimum : Nom, Prénom, Score
-            const nom = cols[0].trim().toUpperCase();
-            const prenom = cols[1].trim();
-            const scoreRaw = cols[cols.length - 1].trim().replace(',', '.');
-            const score = parseFloat(scoreRaw);
-            if (!nom || !prenom || isNaN(score)) return;
-
-            const matches = shootersData.filter(s =>
-                s.lastName.toUpperCase() === nom && s.firstName.toUpperCase() === prenom.toUpperCase());
-
-            if (matches.length === 0) {
-                notFound.push(`${nom} ${prenom}`);
+        rows.forEach(cols => {
+            let nom, prenom, score, series = '', lic = '', code = '';
+            if (headerMode) {
+                nom = (cols[iNom] || '').toUpperCase();
+                prenom = cols[iPre] || '';
+                if (iLic !== -1) lic = normLic(cols[iLic]);
+                if (iEpr !== -1) { const m = String(cols[iEpr] || '').match(/\d+/); if (m) code = m[0].padStart(3, '0'); }
+                const vals = serieCols.map(c => String(cols[c.i] || '').replace(',', '.').trim());
+                while (vals.length && (vals[vals.length - 1] === '' || num(vals[vals.length - 1]) === 0)) vals.pop();
+                series = vals.join(',');
+                score = iTot !== -1 ? num(cols[iTot]) : null;
+                if (score === null && vals.length) score = Math.round(vals.reduce((t, v) => t + (num(v) || 0), 0) * 10) / 10;
             } else {
-                // S'il y a plusieurs engagements pour le même nom (plusieurs disciplines), on met
-                // à jour tous les engagements trouvés avec ce score — à corriger à la main ensuite
-                // dans la liste si un seul des deux était concerné.
-                matches.forEach(m => db.ref(CLUB_PATH + '/' + compId + '/shooters/' + m.id).update({ score }));
-                updated += matches.length;
+                if (cols.length < 3) return; // au minimum : Nom, Prénom, Score
+                nom = cols[0].toUpperCase();
+                prenom = cols[1];
+                score = num(cols[cols.length - 1]);
             }
+            if (!nom || !prenom || score === null) return;
+            const label = `${nom} ${prenom}` + (code ? ` (${code})` : '');
+
+            // 1) par licence si elle est connue sur la fiche, 2) sinon par nom + prénom
+            let matches = lic ? shootersData.filter(s => s.licence && normLic(s.licence) === lic) : [];
+            if (!matches.length) matches = shootersData.filter(s =>
+                (s.lastName || '').toUpperCase() === nom && (s.firstName || '').toUpperCase() === prenom.toUpperCase());
+            if (!matches.length) { notFound.push(label); return; }
+
+            // 3) code épreuve : garde le bon engagement quand le tireur en a plusieurs
+            if (code) {
+                const byCode = matches.filter(s => String(s.discipline || '').trim().startsWith(code));
+                if (byCode.length) matches = byCode;
+                else if (matches.length > 1) { wrongEpr.push(label); return; }
+            }
+            if (matches.length > 1) ambiguous.push(label);
+
+            const data = { score };
+            if (series) data.series = series;
+            matches.forEach(m => db.ref(CLUB_PATH + '/' + compId + '/shooters/' + m.id).update(data));
+            updated += matches.length;
         });
 
         let report = `✅ ${updated} score(s) mis à jour.`;
-        if (notFound.length > 0) {
-            report += `\n\n⚠️ ${notFound.length} tireur(s) non trouvé(s) dans la liste (ajoute-les d'abord manuellement, puis relance l'import) :\n` + notFound.join(', ');
-        }
+        if (ambiguous.length) report += `\n\n⚠️ Plusieurs engagements trouvés, tous mis à jour avec le même score — à vérifier :\n` + ambiguous.join(', ');
+        if (wrongEpr.length) report += `\n\n⚠️ Épreuve introuvable parmi les engagements de ces tireurs (non importés) :\n` + wrongEpr.join(', ');
+        if (notFound.length) report += `\n\n⚠️ ${notFound.length} tireur(s) non trouvé(s) dans la liste (ajoute-les d'abord manuellement, puis relance l'import) :\n` + notFound.join(', ');
         document.getElementById('scoreImportReport').textContent = report;
-        if (updated > 0 && notFound.length === 0) {
+        if (updated > 0 && !notFound.length && !wrongEpr.length) {
             document.getElementById('scoreImportArea').value = '';
             document.getElementById('scoreFileStatus').textContent = '';
         }

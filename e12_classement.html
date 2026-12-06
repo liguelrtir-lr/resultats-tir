@@ -6,7 +6,7 @@
   est interdite sans l'autorisation écrite préalable de l'auteur (Code de la propriété
   intellectuelle, art. L.122-4 et L.335-2). Voir le fichier LICENCE.
 -->
-<!-- 12 H PAR ÉQUIPES — Classements en direct / impression / feuille des postes — v1.1 — 27/09/2026 -->
+<!-- 12 H PAR ÉQUIPES — Classements en direct / impression / feuille des postes — v1.4 — 27/11/2026 -->
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
@@ -61,10 +61,12 @@
     .postes td.box { width:70px; height:34px; }
     .postes td.po { font-family:'Rajdhani',sans-serif; font-size:1.4rem; font-weight:700; text-align:center; width:56px; }
     .postes tr.free td { color:#94a3b8; background:#f8fafc; }
+    .postes.liste td { padding:8px 10px; vertical-align:middle; }
     footer { text-align:center; color:var(--muted); font-size:.75rem; margin-top:10px; }
     @media (max-width: 1599px) { .cols { grid-template-columns:1fr; } }
     @media (max-width: 800px) { .hide-sm { display:none; } }
     .tw { white-space:nowrap; }
+    .ser { display:block; font-size:.68rem; color:var(--muted); font-weight:500; letter-spacing:-.01em; margin-top:1px; }
     @media print {
       body { background:#fff; padding:0; font-size:11px; }
       .bar { display:none; }
@@ -96,6 +98,7 @@
     <button data-v="P" onclick="setView('P')">Pistolet</button>
     <button data-v="C" onclick="setView('C')">Carabine</button>
     <button data-v="postes" onclick="setView('postes')">Feuille des postes</button>
+    <button data-v="liste" onclick="setView('liste')">Liste des tireurs</button>
     <button onclick="window.print()">🖨️ Imprimer</button>
   </div>
   <div class="legend" id="legend"></div>
@@ -109,10 +112,10 @@
   const params = new URLSearchParams(location.search);
   const compId = params.get('comp');
   let VIEW = params.get('vue') || params.get('disc') || 'all';
-  let ST = E12.settings(), TEAMS = {}, NAME = '';
+  let ST = E12.settings(), TEAMS = {}, WAIT = {}, NAME = '';
   const E = E12.esc;
 
-  document.getElementById('ver').textContent = E12.VERSION;
+  document.getElementById('ver').textContent = 'v1.4 — 27/11/2026';
   document.getElementById('foot').textContent = CONFIG.clubName;
   E12.applyLogo(compId);
 
@@ -124,7 +127,7 @@
     });
     db.ref(CLUB_PATH + '/' + compId + '/e12').on('value', snap => {
       const d = snap.val() || {};
-      ST = E12.settings(d.settings); TEAMS = d.teams || {};
+      ST = E12.settings(d.settings); TEAMS = d.teams || {}; WAIT = d.waitlist || {};
       render();
     }, e => { document.getElementById('out').innerHTML = '<div class="block none">Erreur de lecture : ' + E(e.message) + '</div>'; });
   }
@@ -132,7 +135,7 @@
   function setView(v) {
     VIEW = v;
     const u = new URL(location.href);
-    if (v === 'postes') { u.searchParams.set('vue', 'postes'); u.searchParams.delete('disc'); }
+    if (v === 'postes' || v === 'liste') { u.searchParams.set('vue', v); u.searchParams.delete('disc'); }
     else { u.searchParams.delete('vue'); if (v === 'all') u.searchParams.delete('disc'); else u.searchParams.set('disc', v); }
     history.replaceState(null, '', u);
     render();
@@ -143,15 +146,23 @@
     let meta = `${ST.matchs} matches de ${ST.coups} coups par équipe · ${ST.parTireur} matches par tireur` + (ST.alterne ? ' à tour de rôle' : '') + ` · carabine au dixième`;
     if (ST.date) { const [y, m, d] = ST.date.split('-'); meta = d + '/' + m + '/' + y + ' · ' + meta; }
     document.getElementById('meta').textContent = meta;
-    document.getElementById('title').textContent = VIEW === 'postes' ? 'Feuille des postes' : '12 h par équipes';
-    document.getElementById('legend').textContent = VIEW === 'postes' ? '' :
+    document.getElementById('title').textContent = VIEW === 'postes' ? 'Feuille des postes' : VIEW === 'liste' ? 'Liste des tireurs par poste' : '12 h par équipes';
+    document.getElementById('legend').textContent = (VIEW === 'postes' || VIEW === 'liste') ? '' :
       'Classement au total des points ; en cas d\'égalité, départage au nombre de mouches (X). Classements en direct.';
     const dec = null;
     const out = document.getElementById('out');
     if (VIEW === 'postes') { out.innerHTML = postesHtml(dec); return; }
+    if (VIEW === 'liste') { out.innerHTML = listeHtml(); return; }
     const discs = VIEW === 'P' ? ['P'] : VIEW === 'C' ? ['C'] : ['P', 'C'];
     out.innerHTML = `<div class="cols ${discs.length === 1 ? 'one' : ''}">` + discs.map(d =>
       `<div class="col">${teamBlock(d, dec)}${indivBlock(d, dec)}</div>`).join('') + '</div>';
+  }
+
+  // Détail des séries de 10 coups d'un match (saisi dans la page de saisie), ex. « 92·93·85·90 »
+  function serTxt(x, dec) {
+    if (!x || !x.ser) return '';
+    const v = (Array.isArray(x.ser) ? x.ser : Object.values(x.ser)).filter(s => s !== '' && s !== null && s !== undefined);
+    return v.length ? `<span class="ser">${v.map(s => E12.fmt(Number(s), dec)).join('·')}</span>` : '';
   }
 
   const rk = r => r.rank == null ? '—' : r.rank + (r.exaequo ? '<span class="eq">ex</span>' : '');
@@ -167,7 +178,7 @@
       let mc = '';
       for (let k = 1; k <= ST.matchs; k++) {
         const x = m[k];
-        mc += `<td class="ms hide-sm">${x && x.s != null ? `<span class="${x.t}">${E12.fmt(Number(x.s), dec)}</span>` : ''}</td>`;
+        mc += `<td class="ms hide-sm">${x && x.s != null ? `<span class="${x.t}">${E12.fmt(Number(x.s), dec)}</span>${serTxt(x, dec)}` : ''}</td>`;
       }
       const sh = w => { const p = t[w], s = r[w]; return `<span class="tw"><span class="chip ${w}">${w === 'a' ? 1 : 2}</span>${E(E12.person(p))}</span> <span class="sub tw">(${E12.fmt(s.total, dec) || 0} · ${s.n}/${ST.parTireur})</span>`; };
       return `<tr class="${pcls(r)}"><td class="rk">${rk(r)}</td>
@@ -191,7 +202,7 @@
       let mc = '';
       for (let i = 0; i < ST.parTireur; i++) {
         const x = r.list[i];
-        mc += `<td class="ms hide-sm">${x ? E12.fmt(x.s, dec) + `<div class="sub">M${x.k} · ${x.x} X</div>` : ''}</td>`;
+        mc += `<td class="ms hide-sm">${x ? E12.fmt(x.s, dec) + serTxt((r.team.m || {})[x.k], dec) + `<div class="sub">M${x.k} · ${x.x} X</div>` : ''}</td>`;
       }
       return `<tr class="${pcls(r)}"><td class="rk">${rk(r)}</td>
         <td><div class="nm">${E(E12.person(p))}</div><div class="sub">${E(p.club || r.team.club || '')}</div></td>
@@ -216,7 +227,7 @@
       const m = t.m || {};
       for (let k = 1; k <= ST.matchs; k++) {
         const x = m[k];
-        mc += `<td class="box ms">${x && x.s != null ? `<span class="chip ${x.t}">${x.t === 'a' ? 1 : 2}</span>${E12.fmt(Number(x.s), E12.isDec(t.disc))} · ${x.x || 0} X` : ''}</td>`;
+        mc += `<td class="box ms">${x && x.s != null ? `<span class="chip ${x.t}">${x.t === 'a' ? 1 : 2}</span>${E12.fmt(Number(x.s), E12.isDec(t.disc))} · ${x.x || 0} X${serTxt(x, E12.isDec(t.disc))}` : ''}</td>`;
       }
       return `<tr><td class="po">${po || '?'}</td>
         <td><div class="nm">${E(E12.teamName(t))}</div><div class="sub">${E(E12.discLabel(t.disc, ST))}${t.club ? ' · ' + E(t.club) : ''}</div></td>
@@ -233,7 +244,34 @@
     const n = Object.keys(TEAMS).length;
     return `<div class="block"><h2 style="background:#f1f5f9;color:#334155;border-left:6px solid #334155">🖨️ Postes — ${n} équipe(s) / ${ST.postes} postes
       ${sans.length ? `<small style="color:#b91c1c">${sans.length} équipe(s) sans poste — lancer le tirage au sort dans la saisie</small>` : ''}</h2>
-      <table class="postes"><thead><tr><th>Poste</th><th>Équipe</th><th>Tireur 1</th><th>Tireur 2</th>${mh}</tr></thead><tbody>${rows}</tbody></table></div>`;
+      <table class="postes"><thead><tr><th>Poste</th><th>Équipe</th><th>Tireur 1</th><th>Tireur 2</th>${mh}</tr></thead><tbody>${rows}</tbody></table></div>`
+      + waitHtml();
+  }
+
+  // Liste simple : poste, discipline, tireurs, club (équipes inscrites uniquement, sans cases de matches)
+  function listeHtml() {
+    const ts = Object.values(TEAMS).sort((a, b) => (a.poste || 999) - (b.poste || 999) || E12.teamName(a).localeCompare(E12.teamName(b)));
+    if (!ts.length) return '<div class="block none">Aucune équipe inscrite.</div>';
+    const who = x => x ? `<div class="nm">${E(E12.person(x))}</div><div class="sub">${E([x.licence, x.cat].filter(Boolean).join(' · '))}</div>` : '';
+    const rows = ts.map(t => `<tr><td class="po">${t.poste || '?'}</td>
+        <td>${E(E12.discName(t.disc))}</td>
+        <td>${who(t.a)}</td><td>${who(t.b)}</td>
+        <td>${E(t.club || '')}</td></tr>`).join('');
+    return `<div class="block"><h2 style="background:#f1f5f9;color:#334155;border-left:6px solid #334155">📋 Tireurs par poste — ${ts.length} équipe(s)</h2>
+      <table class="postes liste"><thead><tr><th>Poste</th><th>Discipline</th><th>Tireur 1</th><th>Tireur 2</th><th>Club</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+
+  // Liste d'attente (ordre d'inscription) sous la feuille des postes
+  function waitHtml() {
+    const ids = Object.keys(WAIT).sort((x, y) => (WAIT[x].ts || 0) - (WAIT[y].ts || 0));
+    if (!ids.length) return '';
+    const who = x => x ? E(E12.person(x)) + `<div class="sub">${E([x.licence, x.cat].filter(Boolean).join(' · '))}</div>` : '';
+    return `<div class="block"><h2 style="background:#fffbeb;color:#92400e;border-left:6px solid #f59e0b">⏳ Liste d'attente — ${ids.length} équipe(s)</h2>
+      <table class="postes"><thead><tr><th>#</th><th>Équipe</th><th>Tireur 1</th><th>Tireur 2</th></tr></thead><tbody>
+      ${ids.map((id, i) => { const t = WAIT[id]; return `<tr><td class="po">${i + 1}</td>
+        <td><div class="nm">${E(E12.teamName(t))}</div><div class="sub">${E(E12.discLabel(t.disc, ST))}${t.club ? ' · ' + E(t.club) : ''}</div></td>
+        <td>${who(t.a)}</td><td>${who(t.b)}</td></tr>`; }).join('')}
+      </tbody></table></div>`;
   }
 </script>
 <div class="gg-copyright" style="text-align:center;font:11px/1.4 system-ui,sans-serif;color:#94a3b8;padding:14px 8px 10px;">© 2026 Gérard GARCIA — Tous droits réservés · Reproduction et réutilisation interdites sans autorisation</div>

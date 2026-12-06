@@ -6,7 +6,7 @@
   est interdite sans l'autorisation écrite préalable de l'auteur (Code de la propriété
   intellectuelle, art. L.122-4 et L.335-2). Voir le fichier LICENCE.
 -->
-<!-- 12 H PAR ÉQUIPES — Saisie (équipes, postes, matches) — v1.1 — 27/09/2026 -->
+<!-- 12 H PAR ÉQUIPES — Saisie (équipes, postes, matches) — v1.4 — 27/11/2026 -->
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
@@ -83,9 +83,21 @@
     .m input { width:100%; padding:6px 4px; border:1px solid #d9cfbf; border-radius:6px; text-align:center; font-family:'Rajdhani',sans-serif; font-size:1.1rem; font-weight:700; }
     .m input.x { font-size:.95rem; font-weight:600; }
     .m input.bad { border-color:var(--red); background:#fef2f2; }
+    .m .ser { display:grid; gap:3px; margin-bottom:4px; }
+    .m .ser input { padding:4px 1px; font-size:.88rem; font-weight:600; background:#fff; }
+    .m .ser input::placeholder { font-size:.7rem; color:#b8ab95; font-weight:500; }
+    .m input[readonly] { background:#f3efe7; color:var(--red); cursor:default; }
     .m .lab { display:grid; grid-template-columns:1.6fr 1fr; gap:4px; font-size:.64rem; color:var(--muted); text-align:center; text-transform:uppercase; letter-spacing:.04em; }
     .saved { position:fixed; bottom:16px; right:16px; background:var(--ok); color:#fff; padding:8px 14px; border-radius:10px; font-weight:600; opacity:0; transition:opacity .3s; pointer-events:none; }
     .saved.on { opacity:1; }
+    .wait { background:#fffbeb; border:2px solid #f59e0b; border-radius:16px; padding:12px 14px; margin-top:22px; }
+    .wait h2 { margin:0 0 8px; font-size:1.15rem; color:#92400e; }
+    .wait table { width:100%; border-collapse:collapse; font-size:.9rem; background:#fff; border-radius:10px; overflow:hidden; }
+    .wait th, .wait td { padding:7px 8px; border-bottom:1px solid #fde68a; text-align:left; vertical-align:middle; }
+    .wait th { background:#fef3c7; color:#92400e; font-size:.78rem; text-transform:uppercase; }
+    .wait td.pos { font-family:'Rajdhani',sans-serif; font-size:1.3rem; font-weight:700; color:#b45309; text-align:center; width:40px; }
+    .wait .acts { white-space:nowrap; text-align:right; }
+    .wait .hint { font-size:.8rem; color:#92400e; margin-top:6px; }
     .empty { text-align:center; color:var(--muted); padding:40px; background:#fff; border-radius:16px; border:1px dashed #d9cfbf; }
 
     .overlay { position:fixed; inset:0; background:rgba(42,22,40,.5); display:none; align-items:center; justify-content:center; z-index:100; padding:12px; }
@@ -164,6 +176,7 @@
     </div>
 
     <div id="list"></div>
+    <div id="waitBox"></div>
   </main>
   <div class="saved" id="saved">✔ Enregistré</div>
 
@@ -211,9 +224,9 @@
   const GITHUB_BASE = CONFIG.githubBase.replace(/\/+$/, '');
   const compId = new URLSearchParams(location.search).get('comp');
   const BASE = CLUB_PATH + '/' + compId + '/e12';
-  let ST = E12.settings(), TEAMS = {}, COUNT = 0, editingId = null, started = false;
+  let ST = E12.settings(), TEAMS = {}, WAIT = {}, COUNT = 0, editingId = null, started = false;
 
-  document.getElementById('ver').textContent = E12.VERSION;
+  document.getElementById('ver').textContent = 'v1.4 — 27/11/2026';
   document.getElementById('lnkClass').href = 'e12_classement.html?comp=' + encodeURIComponent(compId || '');
   document.getElementById('lnkPostes').href = 'e12_classement.html?vue=postes&comp=' + encodeURIComponent(compId || '');
   E12.applyLogo(compId);
@@ -251,7 +264,7 @@
         db.ref(BASE + '/settings').set(E12.DEFAULTS);
         return;
       }
-      ST = E12.settings(d.settings); TEAMS = d.teams || {}; COUNT = d.count || 0;
+      ST = E12.settings(d.settings); TEAMS = d.teams || {}; WAIT = d.waitlist || {}; COUNT = d.count || 0;
       const n = Object.keys(TEAMS).length;
       if (first) {
         first = false;
@@ -303,6 +316,7 @@
       `<div class="stat">Équipes<b>${ids.length} / ${ST.postes}</b></div>
        <div class="stat">Pistolet<b>${nP}</b></div>
        <div class="stat">Carabine<b>${ids.length - nP}</b></div>
+       <div class="stat">Liste d'attente<b style="color:#b45309">${Object.keys(WAIT).length}</b></div>
        <div class="stat">Matches saisis<b>${done} / ${ids.length * ST.matchs}</b></div>
        <div class="stat">Inscriptions QR<b style="color:${ST.ouvert ? 'var(--ok)' : 'var(--red)'}">${ST.ouvert ? 'ouvertes' : 'closes'}</b></div>
        <div class="stat">Format<b style="font-size:1rem;color:#334155">${ST.matchs} × ${ST.coups} coups · ${ST.alterne ? 'tour de rôle' : 'ordre libre'}</b></div>`;
@@ -336,6 +350,8 @@
     else if (!list.length) listEl.innerHTML = '<div class="empty">Aucune équipe ne correspond à la recherche.</div>';
     else listEl.innerHTML = list.map(id => teamHtml(id, TEAMS[id], dec, postes)).join('');
 
+    renderWait();
+
     if (keep) {
       const el = document.getElementById(keep.id);
       if (el) { el.value = keep.v; el.focus(); try { if (keep.s != null) el.setSelectionRange(keep.s, keep.s); } catch (e) {} }
@@ -363,7 +379,10 @@
     const ts = E12.teamStats(t, ST);
     const sa = E12.shooterStats(t, 'a', ST), sb = E12.shooterStats(t, 'b', ST);
     const na = E12.assigned(t, 'a', ST), nb = E12.assigned(t, 'b', ST);
-    const short = p => p ? E((p.nom || '').toUpperCase() + ' ' + (p.prenom ? p.prenom[0] + '.' : '')) : '?';
+    // Nom + initiale du prénom ; prénom complet si les deux tireurs auraient la même étiquette (ex. SARDA J. / SARDA J.)
+    const ini = p => p ? (p.nom || '').toUpperCase() + ' ' + (p.prenom ? p.prenom[0].toUpperCase() + '.' : '') : '';
+    const same = ini(t.a) !== '' && ini(t.a) === ini(t.b);
+    const short = p => p ? E(same ? E12.person(p) : ini(p)) : '?';
     const sug = suggestions(t);
     const q = (n, s) => `<span class="q ${n > ST.parTireur ? 'over' : n === ST.parTireur ? 'full' : ''}">${s.n}/${ST.parTireur} · ${E12.fmt(s.total, dec) || 0} pts · ${s.mouches} X</span>`;
     const shLine = (w, p, s, n) => `<div class="sh ${w}"><span class="n">${w === 'a' ? '1' : '2'} · ${E(E12.person(p))}</span>`
@@ -375,17 +394,25 @@
       const who = ST.alterne ? E12.fixedShooter(k) : (r.t || sug[k]);
       const s = (r.s === undefined || r.s === null) ? '' : E12.fmt(Number(r.s), dec);
       const x = (r.x === undefined || r.x === null) ? '' : r.x;
+      const ser = Array.isArray(r.ser) ? r.ser : (r.ser && typeof r.ser === 'object' ? Object.values(r.ser) : []);
+      const hasSer = ser.some(v => v !== '' && v !== null && v !== undefined);
+      let serHtml = '';
+      for (let j = 0; j < NSER(); j++) {
+        const sv = (ser[j] === undefined || ser[j] === null || ser[j] === '') ? '' : E12.fmt(Number(ser[j]), dec);
+        serHtml += `<input id="r_${id}_${k}_${j}" inputmode="${dec ? 'decimal' : 'numeric'}" value="${sv}" placeholder="S${j + 1}" title="Série ${j + 1} (10 coups, sur ${dec ? '109' : '100'})" onchange="setSeries('${id}',${k})" onkeydown="nextOnEnter(event)">`;
+      }
       cells += `<div class="m ${ST.alterne ? who : (r.t ? r.t : '')}">
         <div class="mt"><span>MATCH ${k}</span>${r.s !== undefined && r.s !== null ? '✔' : ''}</div>
         <select id="t_${id}_${k}" onchange="setShooter('${id}',${k},this)" ${ST.alterne ? 'disabled title="Tour de rôle imposé"' : 'title="Tireur de ce match"'}>
           <option value="a" ${who === 'a' ? 'selected' : ''}>1 · ${short(t.a)}</option>
           <option value="b" ${who === 'b' ? 'selected' : ''}>2 · ${short(t.b)}</option>
         </select>
+        <div class="ser" style="grid-template-columns:repeat(${NSER()}, 1fr)">${serHtml}</div>
         <div class="in">
-          <input id="s_${id}_${k}" inputmode="${dec ? 'decimal' : 'numeric'}" value="${s}" placeholder="${dec ? '0,0' : '—'}" onchange="setScore('${id}',${k},'s')" onkeydown="nextOnEnter(event)">
+          <input id="s_${id}_${k}" inputmode="${dec ? 'decimal' : 'numeric'}" value="${s}" placeholder="${dec ? '0,0' : '—'}" ${hasSer ? 'readonly title="Total calculé à partir des séries"' : ''} onchange="setScore('${id}',${k},'s')" onkeydown="nextOnEnter(event)">
           <input id="x_${id}_${k}" class="x" inputmode="numeric" value="${x}" placeholder="X" onchange="setScore('${id}',${k},'x')" onkeydown="nextOnEnter(event)">
         </div>
-        <div class="lab"><span>points</span><span>mouches</span></div>
+        <div class="lab"><span>total</span><span>mouches</span></div>
       </div>`;
     }
     const dup = t.poste && postes[t.poste] > 1;
@@ -404,10 +431,55 @@
     </div>`;
   }
 
+  // ─── Liste d'attente ───
+  const waitOrder = () => Object.keys(WAIT).sort((x, y) => (WAIT[x].ts || 0) - (WAIT[y].ts || 0));
+  function renderWait() {
+    const E = E12.esc, ids = waitOrder(), box = document.getElementById('waitBox');
+    if (!ids.length) { box.innerHTML = ''; return; }
+    const free = ST.postes - Object.keys(TEAMS).length;
+    const p = x => x ? E(E12.person(x)) + (x.cat ? ' <span class="tclub">(' + E(x.cat) + ')</span>' : '') : '';
+    box.innerHTML = `<div class="wait"><h2>⏳ Liste d'attente — ${ids.length} équipe(s)</h2>
+      <table><thead><tr><th>#</th><th>Équipe</th><th>Discipline</th><th>Tireur 1</th><th>Tireur 2</th><th>Inscrite le</th><th></th></tr></thead><tbody>
+      ${ids.map((id, i) => { const t = WAIT[id]; const d = t.ts ? new Date(t.ts) : null; return `<tr>
+        <td class="pos">${i + 1}</td>
+        <td><b>${E(E12.teamName(t))}</b>${t.club ? '<br><span class="tclub">' + E(t.club) + '</span>' : ''}</td>
+        <td><span class="badge ${t.disc === 'C' ? 'C' : 'P'}">${E(E12.discName(t.disc))}</span></td>
+        <td>${p(t.a)}</td><td>${p(t.b)}</td>
+        <td class="tclub">${d ? d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''}</td>
+        <td class="acts">
+          <button class="btn btn-gold" style="padding:5px 10px" onclick="promoteWait('${id}')" title="Faire passer cette équipe dans les inscrits">⬆️ Inscrire</button>
+          <button class="icon" title="Retirer de la liste d'attente" onclick="deleteWait('${id}')">🗑️</button>
+        </td></tr>`; }).join('')}
+      </tbody></table>
+      <div class="hint">${free > 0 ? `✅ ${free} poste(s) libre(s) : vous pouvez inscrire la ou les premières équipes.` : `Complet (${ST.postes} postes). Une place se libère en supprimant une équipe inscrite ou en augmentant le nombre de postes dans les réglages.`}</div></div>`;
+  }
+
+  function promoteWait(id, skipConfirm) {
+    const t = WAIT[id]; if (!t) return;
+    if (!skipConfirm && !confirm(`Inscrire « ${E12.teamName(t)} » (${E12.discName(t.disc)}) parmi les équipes ?`)) return;
+    const max = ST.postes, n = Object.keys(TEAMS).length;
+    db.ref(BASE + '/count').transaction(cur => {
+      cur = Math.max(cur || 0, n);
+      if (cur >= max) return;
+      return cur + 1;
+    }).then(res => {
+      if (!res.committed) throw new Error(`Complet (${max} postes) : supprimez d'abord une équipe ou augmentez le nombre de postes dans les réglages.`);
+      const data = Object.assign({}, t, { ts: firebase.database.ServerValue.TIMESTAMP });
+      delete data.poste;
+      return db.ref(BASE + '/teams').push(data).then(() => db.ref(BASE + '/waitlist/' + id).remove());
+    }).then(flash).catch(e => alert(e.message || e));
+  }
+
+  function deleteWait(id) {
+    const t = WAIT[id]; if (!t) return;
+    if (!confirm(`Retirer « ${E12.teamName(t)} » de la liste d'attente ?`)) return;
+    db.ref(BASE + '/waitlist/' + id).remove().then(flash).catch(errAlert);
+  }
+
   function nextOnEnter(e) {
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    const all = Array.from(document.querySelectorAll('#list .m input'));
+    const all = Array.from(document.querySelectorAll('#list .m input:not([readonly])'));
     const i = all.indexOf(e.target);
     e.target.blur();
     if (all[i + 1]) setTimeout(() => { const n = document.getElementById(all[i + 1].id); if (n) { n.focus(); n.select(); } }, 30);
@@ -444,7 +516,49 @@
     if (s === null && x === null) return ref.set(r.t && !ST.alterne ? { t: r.t } : null).then(flash).catch(errAlert);
     const val = { t: w, s: s === null ? null : Math.round(s * 10) / 10, x: x === null ? 0 : x };
     if (s === null) delete val.s;
-    ref.set(val).then(flash).catch(errAlert);
+    if (r.ser) val.ser = r.ser;
+    saveMatch(ref, val);
+  }
+
+  // ─── Séries de 10 coups (sur 100 au pistolet, sur 109 à la carabine) ───
+  // Nombre de séries par match = coups / 10 (ex. 40 coups → 4 séries). Le total du match est calculé.
+  function NSER() { return Math.max(1, Math.ceil((ST.coups || 40) / 10)); }
+  function setSeries(id, k) {
+    const t = TEAMS[id]; if (!t) return;
+    const dec = E12.isDec(t.disc), maxSer = dec ? 109 : 100;
+    const w = ST.alterne ? E12.fixedShooter(k) : document.getElementById('t_' + id + '_' + k).value;
+    const r = (t.m || {})[k] || {};
+    if (!ST.alterne && !r.t && E12.assigned(t, w, ST, k) >= ST.parTireur) return alert(`${E12.person(t[w])} a déjà ${ST.parTireur} matches : choisissez l'autre tireur.`);
+    const vals = [];
+    for (let j = 0; j < NSER(); j++) {
+      const el = document.getElementById('r_' + id + '_' + k + '_' + j);
+      const raw = el.value.trim(), n = E12.num(raw);
+      const okFmt = n !== null && (dec ? Math.abs(n * 10 - Math.round(n * 10)) < 1e-6 : Number.isInteger(n));
+      const bad = raw !== '' && (n === null || n < 0 || n > maxSer || !okFmt);
+      el.classList.toggle('bad', bad);
+      if (bad) return alert(dec ? `Série carabine invalide : de 0 à 109,0, au dixième (ex : 102,4).` : `Série pistolet invalide : nombre entier de 0 à 100.`);
+      vals.push(raw === '' ? '' : Math.round(n * 10) / 10);
+    }
+    const ref = db.ref(BASE + '/teams/' + id + '/m/' + k);
+    const filled = vals.filter(v => v !== '');
+    const x = E12.num(document.getElementById('x_' + id + '_' + k).value);
+    if (!filled.length) {
+      // Plus aucune série : on garde le total déjà saisi (redevient modifiable à la main)
+      const val = Object.assign({}, r); delete val.ser;
+      if (val.s === undefined && !val.x) return ref.set(val.t && !ST.alterne ? { t: val.t } : null).then(flash).catch(errAlert);
+      val.t = w;
+      return saveMatch(ref, val);
+    }
+    const total = Math.round(filled.reduce((a, v) => a + v, 0) * 10) / 10;
+    saveMatch(ref, { t: w, s: total, x: x === null ? 0 : x, ser: vals });
+  }
+  // Enregistre un match ; si la base refuse le détail des séries (règles Firebase), réessaie sans.
+  function saveMatch(ref, val) {
+    return ref.set(val).then(flash).catch(e => {
+      if (!val.ser) return errAlert(e);
+      const v2 = Object.assign({}, val); delete v2.ser;
+      return ref.set(v2).then(() => { flash(); if (!saveMatch.warned) { saveMatch.warned = true; alert("Le total est enregistré, mais la base refuse le détail des séries.\nIl faut autoriser le champ « ser » dans les règles Firebase (nœud e12)."); } }).catch(errAlert);
+    });
   }
 
   function setPoste(id, v) {
@@ -491,7 +605,7 @@
     const disc = v('tDisc');
     const key = p => (p.nom + '|' + p.prenom).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
     if (key(a) === key(b)) return err.textContent = "Les deux tireurs doivent être différents.";
-    for (const [oid, t] of Object.entries(TEAMS)) {
+    for (const [oid, t] of Object.entries(TEAMS).concat(editingId ? [] : Object.entries(WAIT))) {
       if (oid === editingId || t.disc !== disc) continue;
       for (const p of [t.a, t.b]) if (p && [key(a), key(b)].includes(key(p)))
         return err.textContent = `${E12.person(p)} est déjà dans l'équipe « ${E12.teamName(t)} » (${E12.discName(disc)}).`;
@@ -509,8 +623,12 @@
         if (cur >= max) return;
         return cur + 1;
       }).then(res => {
-        if (!res.committed) throw new Error(`Complet (${max} postes). Augmentez le nombre de postes dans les réglages si besoin.`);
         data.ts = firebase.database.ServerValue.TIMESTAMP;
+        if (!res.committed) {
+          if (!confirm(`Complet (${max} postes).\n\nMettre cette équipe en LISTE D'ATTENTE ?`)) throw new Error(`Complet (${max} postes). Augmentez le nombre de postes dans les réglages si besoin.`);
+          delete data.poste;
+          return db.ref(BASE + '/waitlist').push(data);
+        }
         return db.ref(BASE + '/teams').push(data);
       }).then(() => { flash(); closeTeamModal(); }).catch(e => err.textContent = e.message);
     }
@@ -523,7 +641,13 @@
     db.ref(BASE + '/teams/' + id).remove()
       .then(() => db.ref(BASE + '/teams').once('value'))
       .then(s => db.ref(BASE + '/count').set(s.numChildren()))
-      .then(flash).catch(errAlert);
+      .then(() => {
+        flash();
+        // Une place vient de se libérer : proposer la 1re équipe de la liste d'attente
+        const first = waitOrder()[0];
+        if (first && confirm(`Une place s'est libérée.\n\nInscrire la 1re équipe de la liste d'attente : « ${E12.teamName(WAIT[first])} » (${E12.discName(WAIT[first].disc)}) ?`))
+          promoteWait(first, true);
+      }).catch(errAlert);
   }
 
   function openQr() {
