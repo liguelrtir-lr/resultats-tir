@@ -6,7 +6,7 @@
   est interdite sans l'autorisation écrite préalable de l'auteur (Code de la propriété
   intellectuelle, art. L.122-4 et L.335-2). Voir le fichier LICENCE.
 -->
-<!-- MATCH POSTAL — Envoi des scores par le tireur ou son club (avec photo de contrôle) — v1.3 — 16/11/2026 : saisie des 6 séries, total calculé -->
+<!-- MATCH POSTAL — Envoi des scores par le tireur ou son club (avec photo de contrôle) — v1.4 — 19/12/2026 : justificatif photo OU PDF (le PDF est converti en image) -->
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
@@ -61,7 +61,7 @@
     <!-- 1. Identification -->
     <form id="screenId" class="card hidden" onsubmit="identifier(event)" novalidate>
       <h2>Identification du tireur</h2>
-      <div class="hint" style="margin-top:0;">Le tireur ou son club saisit le score de chaque match avec une photo de contrôle :
+      <div class="hint" style="margin-top:0;">Le tireur ou son club saisit le score de chaque match avec un justificatif (photo ou PDF) :
         écran de la cible électronique ou feuille de comptage officielle. Le score est ensuite <b>validé par l'organisateur</b>.</div>
       <div class="row2">
         <div><label for="idLic">N° de licence <span class="req">*</span></label><input id="idLic" maxlength="20" inputmode="numeric" autocomplete="off"></div>
@@ -87,12 +87,12 @@
       <label>Résultat des 6 séries de 10 coups (sur 100 chacune, sans dixièmes) <span class="req">*</span></label>
       <div class="series"><div><span>Série 1</span><input id="mS1" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="0" oninput="majTotal()"></div><div><span>Série 2</span><input id="mS2" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="0" oninput="majTotal()"></div><div><span>Série 3</span><input id="mS3" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="0" oninput="majTotal()"></div><div><span>Série 4</span><input id="mS4" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="0" oninput="majTotal()"></div><div><span>Série 5</span><input id="mS5" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="0" oninput="majTotal()"></div><div><span>Série 6</span><input id="mS6" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="0" oninput="majTotal()"></div></div>
       <div class="totalBox"><span id="mTotal">0</span> / 600<small>Total calculé automatiquement — en cas d'égalité, barrage sur la dernière série</small></div>
-      <label>Photo de contrôle <span class="req">*</span></label>
+      <label>Justificatif : photo ou PDF <span class="req">*</span></label>
       <div class="photoBox" onclick="document.getElementById('mFile').click()">
-        <div id="photoTxt">📷 Prendre ou choisir une photo<br><span class="hint">écran de la cible électronique ou feuille de comptage officielle</span></div>
+        <div id="photoTxt">📷 Prendre une photo ou 📄 choisir un fichier (photo ou PDF)<br><span class="hint">écran de la cible électronique ou feuille de comptage officielle</span></div>
         <img id="photoPrev" class="hidden" alt="">
       </div>
-      <input id="mFile" type="file" accept="image/*" class="hidden" onchange="photoChoisie(this)">
+      <input id="mFile" type="file" accept="image/*,application/pdf,.pdf" class="hidden" onchange="photoChoisie(this)">
       <label for="mNote">Remarque (facultatif)</label>
       <input id="mNote" maxlength="120" placeholder="ex : tiré le 14/11 au club de …, saisi par le club">
       <div id="mMsg"></div>
@@ -120,7 +120,7 @@
   let photoData = null;
   let pret = { i: false, s: false, st: false };
 
-  const VERSION_PAGE = 'v1.3 — 16/11/2026';   // ← à incrémenter à chaque modification de cette page
+  const VERSION_PAGE = 'v1.4 — 19/12/2026';   // ← à incrémenter à chaque modification de cette page
   document.querySelectorAll('.verTxt').forEach(e => e.textContent = VERSION_PAGE);
   $('saisonTxt').textContent = MP.saison();
   $('footClub').textContent = CONFIG.clubName || '';
@@ -217,7 +217,7 @@
     $('photoPrev').classList.add('hidden');
     $('photoTxt').classList.remove('hidden');
     $('mFile').value = '';
-    msgIn('mMsg', x && x.statut === 'attente' ? 'Ce score attend déjà sa validation : renvoyez-le avec une nouvelle photo pour le corriger.' : '', 'info');
+    msgIn('mMsg', x && x.statut === 'attente' ? 'Ce score attend déjà sa validation : renvoyez-le avec un nouveau justificatif pour le corriger.' : '', 'info');
     show('screenMatch');
     window.scrollTo(0, 0);
   }
@@ -232,15 +232,60 @@
   }
   function retourTireur() { cible = null; afficherTireur(); window.scrollTo(0, 0); }
 
+  // --- PDF : chargé seulement si besoin, puis converti en image (pages empilées) ---
+  const PDFJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+  const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const PDF_MAX_PAGES = 2;
+  function chargerPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return new Promise((ok, ko) => {
+      const s = document.createElement('script');
+      s.src = PDFJS_URL;
+      s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; ok(window.pdfjsLib); };
+      s.onerror = () => ko(new Error('Lecture des PDF impossible (pas de connexion ?)'));
+      document.head.appendChild(s);
+    });
+  }
+  function estPdf(f) { return f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''); }
+  async function pdfVersImage(f) {
+    const lib = await chargerPdfJs();
+    let pdf;
+    try { pdf = await lib.getDocument({ data: await f.arrayBuffer() }).promise; }
+    catch (e) { throw new Error('Ce PDF ne peut pas être lu (protégé ou abîmé)'); }
+    const nb = Math.min(pdf.numPages, PDF_MAX_PAGES), pages = [];
+    for (let p = 1; p <= nb; p++) {
+      const page = await pdf.getPage(p);
+      const v1 = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: 1400 / v1.width });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      pages.push(c);
+    }
+    const out = document.createElement('canvas');
+    out.width = Math.max(...pages.map(c => c.width));
+    out.height = pages.reduce((h, c) => h + c.height, 0);
+    const o = out.getContext('2d');
+    o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height);
+    let y = 0;
+    pages.forEach(c => { o.drawImage(c, 0, y); y += c.height; });
+    const blob = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.9));
+    return new File([blob], (f.name || 'justificatif').replace(/\.pdf$/i, '') + '.jpg', { type: 'image/jpeg' });
+  }
+
   async function photoChoisie(inp) {
-    const f = inp.files && inp.files[0];
+    let f = inp.files && inp.files[0];
     if (!f) return;
-    $('photoTxt').innerHTML = 'Préparation de la photo…';
+    const pdf = estPdf(f);
+    $('photoTxt').innerHTML = pdf ? 'Lecture du PDF…' : 'Préparation de la photo…';
     try {
+      if (pdf) f = await pdfVersImage(f);
       photoData = await MP.compresserPhoto(f);
       $('photoPrev').src = photoData;
       $('photoPrev').classList.remove('hidden');
-      $('photoTxt').innerHTML = '✅ Photo prête — toucher pour la changer';
+      $('photoTxt').innerHTML = pdf ? '✅ PDF prêt — toucher pour le changer' : '✅ Photo prête — toucher pour la changer';
     } catch (e) {
       photoData = null;
       $('photoTxt').innerHTML = '⚠️ ' + esc(e.message) + '<br>Toucher pour réessayer';
@@ -254,7 +299,7 @@
     const bad = series.findIndex(v => v === null);
     if (bad >= 0) return msgIn('mMsg', 'Série ' + (bad + 1) + ' invalide : un nombre entier entre 0 et 100 (pas de dixièmes).');
     const s = series.reduce((a, b) => a + b, 0);
-    if (!photoData) return msgIn('mMsg', 'La photo de contrôle est obligatoire.');
+    if (!photoData) return msgIn('mMsg', 'Le justificatif (photo ou PDF) est obligatoire.');
     const actuel = (scores[cible.id] || {})[cible.m];
     if (actuel && actuel.statut === 'valide') return msgIn('mMsg', 'Ce match est déjà validé.');
     $('btnEnvoyer').disabled = true;
