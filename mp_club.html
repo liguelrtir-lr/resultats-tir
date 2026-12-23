@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<!--
+  © 2026 Gérard GARCIA — Tous droits réservés.
+  Logiciel de gestion de compétitions de tir sportif (inscriptions, saisie, résultats).
+  Toute reproduction, copie, modification, diffusion ou réutilisation, totale ou partielle,
+  est interdite sans l'autorisation écrite préalable de l'auteur (Code de la propriété
+  intellectuelle, art. L.122-4 et L.335-2). Voir le fichier LICENCE.
+-->
+<!-- MATCH POSTAL — Page du responsable de club : saisie des scores de tous les tireurs du club — v1.0 — 23/12/2026 -->
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <title>Match Postal — Responsable de club</title>
+  <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+  <script src="config.js"></script>
+  <script src="mp_commun.js?v=1.3"></script>
+  <link rel="stylesheet" href="mp_style.css?v=1.3">
+  <style>
+    main.club { max-width:1000px; }
+    .grp { font-family:'Rajdhani',sans-serif; font-weight:700; color:var(--bord); text-transform:uppercase; letter-spacing:.04em; font-size:1.15rem; margin:22px 0 8px; }
+    .lig { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:10px; }
+    .lig.pret { border-color:#15803d; box-shadow:inset 0 0 0 1px #15803d; }
+    .tete { display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; }
+    .tete b { font-size:1.05rem; }
+    .tete .lic { color:var(--muted); font-size:.88rem; }
+    .tete .dr { margin-left:auto; display:flex; align-items:center; gap:10px; }
+    .tot { font-family:'Rajdhani',sans-serif; font-weight:700; font-size:1.4rem; color:var(--bord); white-space:nowrap; }
+    .tot small { font-size:.85rem; color:var(--muted); }
+    .zone { display:flex; align-items:flex-end; gap:12px; margin-top:10px; flex-wrap:wrap; }
+    .ser { display:grid; grid-template-columns:repeat(6,minmax(48px,1fr)); gap:6px; flex:1 1 340px; }
+    .ser label { margin:0; font-size:.75rem; color:#6b5f50; text-align:center; text-transform:none; letter-spacing:0; font-weight:500; }
+    .ser input { font-family:'Rajdhani',sans-serif; font-size:1.35rem; font-weight:700; text-align:center; padding:8px 2px; width:100%; }
+    .ser input.faux { border-color:var(--red); background:#fef2f2; }
+    .actions { display:flex; gap:8px; flex:0 1 auto; align-items:stretch; }
+    .fich { position:relative; display:flex; align-items:center; margin:0; padding:10px 14px; min-height:46px; box-sizing:border-box; border:2px dashed #b9a98d; border-radius:10px; background:#fffdf8; cursor:pointer; font-size:.95rem; font-weight:600; color:#3d3426; text-transform:none; letter-spacing:0; }
+    .fich.ok { border:2px solid #15803d; background:#f0fdf4; color:#166534; }
+    .fich input { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer; padding:0; }
+    .fich:focus-within { outline:3px solid #f2b70588; }
+    .actions button { min-height:46px; }
+    .detail { font-size:.88rem; color:#6b5f50; margin-top:6px; }
+    .motif { color:var(--red); font-size:.92rem; margin-top:6px; }
+    .barre { position:sticky; bottom:0; background:#fff; border-top:2px solid var(--line); margin:16px -4px 0; padding:12px 4px; }
+    .barre button.main { margin-top:0; }
+    @media (max-width:560px) { #tabs { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; } #tabs button { padding:8px 4px; margin:0; } #tabs .n { display:block; margin:0; } .actions { width:100%; } .fich, .actions button { flex:1; justify-content:center; text-align:center; } .tete .dr { margin-left:0; width:100%; justify-content:space-between; } }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="logo.png" alt="" onerror="this.style.display='none'">
+    <div>
+      <h1 id="titre">Match Postal</h1>
+      <div class="sub">Responsable de club — saison <span id="saisonTxt"></span></div>
+      <div class="ver">Version <span class="verTxt"></span></div>
+    </div>
+    <div class="right hidden" id="hdBtns"><button class="hd" type="button" onclick="changerClub()">Changer de club</button></div>
+  </header>
+
+  <main class="club">
+    <div id="screenLoading" class="card">Chargement…</div>
+    <div id="screenError" class="card hidden"><div class="msg err" id="errorText"></div></div>
+    <div id="screenClosed" class="card hidden" style="text-align:center;padding:30px 16px;">
+      <div style="font-size:3rem;">⛔</div><div style="font-weight:600;">L'envoi des scores est fermé.</div>
+    </div>
+
+    <!-- 1. Choix du club -->
+    <form id="screenId" class="card hidden" style="max-width:560px;margin-left:auto;margin-right:auto;" onsubmit="ouvrirClub(event)" novalidate>
+      <h2>Votre club</h2>
+      <div class="hint" style="margin-top:0;">Saisissez les scores de tous vos tireurs depuis une seule page, avec un justificatif (photo ou PDF)
+        par tireur et par match. Les scores sont ensuite <b>validés par l'organisateur</b>.</div>
+      <label for="idClub">N° de club (7 chiffres) <span class="req">*</span></label>
+      <input id="idClub" maxlength="7" inputmode="numeric" autocomplete="off" placeholder="ex : 1166090">
+      <div class="hint" id="idInfo">Le n° d'affiliation du club figure sur les licences.</div>
+      <div id="idMsg"></div>
+      <button class="main" type="submit">Voir mes tireurs</button>
+      <div class="hint" style="text-align:center;margin-top:12px;">Vous êtes tireur ? <a href="mp_saisie.html#tireur" id="lienTireur">Envoyer seulement mon score</a></div>
+    </form>
+
+    <!-- 2. Tireurs du club -->
+    <div id="screenClub" class="hidden">
+      <div class="card">
+        <div style="font-weight:700;font-size:1.2rem;" id="cNom"></div>
+        <div class="hint" style="margin:2px 0 12px;" id="cInfo"></div>
+        <div class="tabs" id="tabs"></div>
+        <div class="hint" style="margin-bottom:0;">Pour chaque tireur : les <b>6 séries de 10 coups</b> (sur 100, sans dixièmes), puis le justificatif.
+          Le total se calcule tout seul. Touche Entrée : case suivante.</div>
+      </div>
+      <div id="liste"></div>
+      <div class="barre" id="barre">
+        <div id="gMsg" role="status"></div>
+        <button class="main" id="btnTout" type="button" onclick="envoyerTout()">Envoyer les scores prêts</button>
+      </div>
+      <div class="hint" style="text-align:center;">Un score « À valider » peut encore être corrigé. Une fois validé, il est verrouillé.<br>
+        Un tireur manque ou n'est plus au club ? Prévenez l'organisateur.</div>
+    </div>
+  </main>
+  <footer><span id="footClub"></span> · Match Postal · <span class="verTxt"></span> · © 2026 Gérard GARCIA</footer>
+
+<script>
+  const BASE = MP.base();
+  // Sécurité : si le navigateur a gardé une ancienne version de mp_commun.js en mémoire, on recharge la page.
+  if (typeof MP.parseSerie !== 'function' && !/[?&]rl=/.test(location.search)) {
+    location.replace(location.pathname + (location.search ? location.search + '&' : '?') + 'rl=' + Date.now());
+  }
+  firebase.initializeApp(CONFIG.firebase);
+  const db = firebase.database();
+  const auth = firebase.auth();
+  const $ = id => document.getElementById(id);
+  const esc = MP.esc;
+  const TS = () => firebase.database.ServerValue.TIMESTAMP;
+
+  const VERSION_PAGE = 'v1.0 — 23/12/2026';   // ← à incrémenter à chaque modification de cette page
+  document.querySelectorAll('.verTxt').forEach(e => e.textContent = VERSION_PAGE);
+  $('saisonTxt').textContent = MP.saison();
+  $('footClub').textContent = CONFIG.clubName || '';
+  $('lienTireur').href = 'mp_saisie.html' + location.search.replace(/([?&])club=[^&]*&?/, '$1').replace(/[?&]$/, '') + '#tireur';
+
+  let inscrits = {}, scores = {}, settings = {};
+  let pret = { i: false, s: false, st: false };
+  let club = null, match = 1, enCours = false, ordre = '';
+  let brouillons = {};      // 'id/match' → { ser:[6 textes], photo, fichier, lecture, corrige, err }  (pas encore envoyés)
+
+  function show(id) {
+    ['screenLoading', 'screenError', 'screenClosed', 'screenId', 'screenClub'].forEach(s => $(s).classList.toggle('hidden', s !== id));
+    $('hdBtns').classList.toggle('hidden', id !== 'screenClub');
+  }
+  function fail(t) { $('errorText').textContent = t; show('screenError'); }
+  function msgIn(el, t, type) { $(el).innerHTML = t ? '<div class="msg ' + (type || 'err') + '">' + t + '</div>' : ''; }
+
+  auth.onAuthStateChanged(user => {
+    if (!user) {
+      auth.signInAnonymously().catch(e => fail("Connexion impossible (connexion anonyme désactivée ?) — [" + (e.code || e.message) + "]"));
+      return;
+    }
+    const err = e => fail("Lecture impossible — vérifiez les règles Firebase du nœud matchPostal. [" + (e.code || e.message) + "]");
+    db.ref(BASE + '/settings').on('value', s => { settings = s.val() || {}; pret.st = true; maj(); }, err);
+    db.ref(BASE + '/inscrits').on('value', s => { inscrits = s.val() || {}; pret.i = true; maj(); }, err);
+    db.ref(BASE + '/scores').on('value', s => { scores = s.val() || {}; pret.s = true; maj(); }, err);
+  });
+
+  let lienLu = false;
+  function maj() {
+    if (!pret.i || !pret.s || !pret.st) return;
+    if (settings.titre) { $('titre').textContent = settings.titre; document.title = 'Responsable de club — ' + settings.titre; }
+    if (settings.saisieOuverte === false) { show('screenClosed'); return; }
+    if (!lienLu) {                                       // lien direct : mp_club.html?club=1166090
+      lienLu = true;
+      const n = (new URLSearchParams(location.search).get('club') || '').replace(/\D/g, '');
+      if (n) { $('idClub').value = n; majInfo(); if (tireursDuClub(n).length) club = n; }
+    }
+    if (club) { afficherClub(); show('screenClub'); } else show('screenId');
+  }
+
+  // ---------- Choix du club ----------
+  function tireursDuClub(num) {
+    return Object.entries(inscrits).filter(([, i]) => String(i.numClub || '') === num && MP.DISC[i.disc])
+      .sort((a, b) => MP.ORDRE.indexOf(a[1].disc) - MP.ORDRE.indexOf(b[1].disc) || (a[1].nom + ' ' + a[1].prenom).localeCompare(b[1].nom + ' ' + b[1].prenom, 'fr'));
+  }
+  function nomClub(num) { const t = tireursDuClub(num)[0]; return (settings.clubsNum || {})[num] || (t && t[1].club) || ''; }
+  function majInfo() {
+    const n = $('idClub').value, nom = n.length === 7 ? nomClub(n) : '';
+    $('idInfo').textContent = nom ? '✅ ' + nom : (n.length === 7 ? '⚠️ N° inconnu : vérifiez-le.' : 'Le n° d\'affiliation du club figure sur les licences.');
+  }
+  $('idClub').addEventListener('input', () => { $('idClub').value = $('idClub').value.replace(/\D/g, ''); msgIn('idMsg', ''); majInfo(); });
+  function ouvrirClub(ev) {
+    ev.preventDefault();
+    const n = $('idClub').value.replace(/\D/g, '');
+    if (!/^\d{7}$/.test(n)) return msgIn('idMsg', 'Le n° de club doit comporter 7 chiffres (ex : 1166090).');
+    if (!tireursDuClub(n).length) return msgIn('idMsg', 'Aucun tireur inscrit pour ce n° de club. Vérifiez le n° ou contactez l\'organisateur.');
+    club = n; match = premierMatch(); ordre = '';
+    msgIn('idMsg', ''); msgIn('gMsg', '');
+    afficherClub(); show('screenClub'); window.scrollTo(0, 0);
+  }
+  function premierMatch() {        // premier match où il reste des scores à envoyer
+    for (let m = 1; m <= MP.NB_MATCHES; m++) if (reste(m)) return m;
+    return 1;
+  }
+  function reste(m) { return tireursDuClub(club).filter(([id]) => { const x = (scores[id] || {})[m]; return !x || x.statut === 'refuse'; }).length; }
+  function nonEnvoyes() { return Object.values(brouillons).filter(b => b.photo || b.ser.some(v => v !== '')).length; }
+  function changerClub() {
+    if (nonEnvoyes() && !confirm('Des scores saisis n\'ont pas été envoyés. Changer de club et les perdre ?')) return;
+    club = null; brouillons = {}; $('idClub').value = ''; majInfo(); show('screenId');
+  }
+  window.addEventListener('beforeunload', e => { if (nonEnvoyes()) { e.preventDefault(); e.returnValue = ''; } });
+
+  // ---------- Liste des tireurs ----------
+  const cle = id => id + '/' + match;
+  function brouillon(id) { return brouillons[cle(id)] || (brouillons[cle(id)] = { ser: Array(MP.NB_SERIES).fill(''), photo: null }); }
+  function afficherClub() {
+    const L = tireursDuClub(club);
+    if (!L.length) { club = null; show('screenId'); return; }
+    $('cNom').textContent = nomClub(club) + ' (n° ' + club + ')';
+    const nb = new Set(L.map(([, i]) => MP.licNorm(i.licence))).size;
+    $('cInfo').textContent = nb + ' tireur' + (nb > 1 ? 's' : '') + ', ' + L.length + ' engagement' + (L.length > 1 ? 's' : '');
+    let t = '';
+    for (let m = 1; m <= MP.NB_MATCHES; m++) {
+      const r = reste(m);
+      t += '<button type="button" class="' + (m === match ? 'on' : '') + '" onclick="choisirMatch(' + m + ')">Match ' + m + ' <span class="n">' + (r ? '(' + r + ' à envoyer)' : '✓') + '</span></button>';
+    }
+    $('tabs').innerHTML = t;
+    const nouvelOrdre = match + '|' + L.map(([id]) => id).join();
+    if (nouvelOrdre !== ordre) {
+      ordre = nouvelOrdre;
+      let d = '', h = '';
+      L.forEach(([id, i]) => {
+        if (i.disc !== d) { d = i.disc; h += '<div class="grp">' + MP.DISC[d] + '</div>'; }
+        h += '<div id="l_' + esc(id) + '"></div>';
+      });
+      $('liste').innerHTML = h;
+      L.forEach(([id]) => dessinerLigne(id));
+    } else L.forEach(([id]) => {                         // mise à jour reçue : ne pas toucher à la ligne en cours de saisie
+      const el = $('l_' + id);
+      if (el && !el.contains(document.activeElement)) dessinerLigne(id);
+    });
+    majBarre();
+  }
+  function choisirMatch(m) { if (enCours) return; match = m; msgIn('gMsg', ''); afficherClub(); }
+
+  function etat(id) {              // état de la saisie en cours d'un tireur
+    const b = brouillons[cle(id)];
+    if (!b) return { vide: true };
+    const v = b.ser.map(x => MP.parseSerie(x));
+    const complet = v.every(x => x !== null);
+    return { b, v, complet, total: v.reduce((a, x) => a + (x || 0), 0), vide: !b.photo && b.ser.every(x => x === ''), pret: complet && !!b.photo && !b.lecture };
+  }
+  function saisissable(id) {
+    const x = (scores[id] || {})[match], b = brouillons[cle(id)];
+    return !x || x.statut === 'refuse' || (x.statut === 'attente' && b && b.corrige);
+  }
+
+  function dessinerLigne(id) {
+    const el = $('l_' + id), i = inscrits[id];
+    if (!el || !i) return;
+    const x = (scores[id] || {})[match], E = etat(id), saisie = saisissable(id);
+    const nom = esc(i.nom + ' ' + i.prenom);
+    let h = '<div class="tete"><b>' + nom + '</b><span class="lic">licence ' + esc(i.licence) + (i.cat ? ' · ' + esc(i.cat) : '') + '</span><div class="dr">' +
+      '<span class="badge b-' + (x ? x.statut : 'vide') + '">' + (x ? (MP.STATUT[x.statut] || esc(x.statut)) : 'Non envoyé') + '</span>' +
+      '<span class="tot"><span id="t_' + esc(id) + '">' + (saisie ? (E.vide ? '–' : E.total) : x.s) + '</span> <small>/ 600</small></span>';
+    if (!saisie) h += x.statut === 'attente' ? '<button class="sec" type="button" onclick="corriger(\'' + id + '\')">Corriger</button>' : '<span title="Validé : verrouillé">🔒</span>';
+    h += '</div></div>';
+    if (!saisie) { if (MP.seriesTxt(x)) h += '<div class="detail">Séries : ' + MP.seriesTxt(x) + '</div>'; }
+    else {
+      const b = E.b || { ser: Array(MP.NB_SERIES).fill('') };
+      if (x && x.statut === 'refuse') h += '<div class="motif">Score refusé (' + x.s + ')' + (x.motif ? ' : ' + esc(x.motif) : '') + '. Corrigez-le et renvoyez-le.</div>';
+      if (x && x.statut === 'attente') h += '<div class="detail">Correction d\'un score déjà envoyé : joignez de nouveau le justificatif.</div>';
+      h += '<div class="zone"><div class="ser">' + b.ser.map((v, n) => '<label>Série ' + (n + 1) + '<input inputmode="numeric" maxlength="3" autocomplete="off" aria-label="Série ' + (n + 1) + ' de ' + nom + '" value="' + esc(v) +
+        '" class="' + (v !== '' && MP.parseSerie(v) === null ? 'faux' : '') + '" oninput="serie(\'' + id + '\',' + n + ',this)" onkeydown="suivant(event,this)"></label>').join('') + '</div>' +
+        '<div class="actions"><label class="fich' + (b.photo ? ' ok' : '') + '"><span>' + (b.lecture ? 'Lecture…' : b.photo ? '✅ Justificatif joint' : '📎 Photo ou PDF') +
+        '</span><input type="file" accept="image/*,application/pdf,.pdf" aria-label="Justificatif de ' + nom + '" onchange="fichier(\'' + id + '\',this)"></label>' +
+        '<button class="ok" type="button" id="b_' + esc(id) + '" onclick="envoyerUn(\'' + id + '\')"' + (enCours ? ' disabled' : '') + '>Envoyer</button>' +
+        (b.corrige ? '<button class="sec" type="button" onclick="annuler(\'' + id + '\')">Annuler</button>' : '') + '</div></div>';
+      if (b.err) h += '<div class="motif" role="alert">' + esc(b.err) + '</div>';
+    }
+    el.className = 'lig' + (saisie && E.pret ? ' pret' : '');
+    el.innerHTML = h;
+  }
+
+  function serie(id, n, inp) {
+    inp.value = inp.value.replace(/\D/g, '');
+    const b = brouillon(id);
+    b.ser[n] = inp.value; b.err = '';
+    inp.classList.toggle('faux', inp.value !== '' && MP.parseSerie(inp.value) === null);
+    const E = etat(id);
+    $('t_' + id).textContent = E.vide ? '–' : E.total;
+    $('l_' + id).classList.toggle('pret', E.pret);
+    majBarre();
+  }
+  function suivant(ev, inp) {
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault();
+    const tous = [...document.querySelectorAll('#liste .ser input')], k = tous.indexOf(inp);
+    if (tous[k + 1]) { tous[k + 1].focus(); tous[k + 1].select(); }
+  }
+  function corriger(id) {
+    const x = (scores[id] || {})[match], b = brouillon(id), s = MP.seriesDe(x);
+    b.corrige = true; if (s) b.ser = s.map(String);
+    dessinerLigne(id); majBarre();
+  }
+  function annuler(id) { delete brouillons[cle(id)]; dessinerLigne(id); majBarre(); }
+
+  // --- PDF : chargé seulement si besoin, puis converti en image (pages empilées) ---
+  const PDFJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+  const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const PDF_MAX_PAGES = 2;
+  function chargerPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return new Promise((ok, ko) => {
+      const s = document.createElement('script');
+      s.src = PDFJS_URL;
+      s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; ok(window.pdfjsLib); };
+      s.onerror = () => ko(new Error('Lecture des PDF impossible (pas de connexion ?)'));
+      document.head.appendChild(s);
+    });
+  }
+  function estPdf(f) { return f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''); }
+  async function pdfVersImage(f) {
+    const lib = await chargerPdfJs();
+    let pdf;
+    try { pdf = await lib.getDocument({ data: await f.arrayBuffer() }).promise; }
+    catch (e) { throw new Error('Ce PDF ne peut pas être lu (protégé ou abîmé)'); }
+    const nb = Math.min(pdf.numPages, PDF_MAX_PAGES), pages = [];
+    for (let p = 1; p <= nb; p++) {
+      const page = await pdf.getPage(p);
+      const v1 = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: 1400 / v1.width });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      pages.push(c);
+    }
+    const out = document.createElement('canvas');
+    out.width = Math.max(...pages.map(c => c.width));
+    out.height = pages.reduce((h, c) => h + c.height, 0);
+    const o = out.getContext('2d');
+    o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height);
+    let y = 0;
+    pages.forEach(c => { o.drawImage(c, 0, y); y += c.height; });
+    const blob = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.9));
+    return new File([blob], (f.name || 'justificatif').replace(/\.pdf$/i, '') + '.jpg', { type: 'image/jpeg' });
+  }
+
+  async function fichier(id, inp) {
+    let f = inp.files && inp.files[0];
+    if (!f) return;
+    const k = cle(id), b = brouillon(id), m = match;
+    b.lecture = true; b.photo = null; b.err = '';
+    dessinerLigne(id); majBarre();
+    try {
+      if (estPdf(f)) f = await pdfVersImage(f);
+      b.photo = await MP.compresserPhoto(f);
+    } catch (e) { b.photo = null; b.err = 'Justificatif : ' + e.message; }
+    b.lecture = false;
+    if (match === m && brouillons[k] === b) { dessinerLigne(id); majBarre(); }
+  }
+
+  // ---------- Envoi ----------
+  function prets() { return tireursDuClub(club).map(([id]) => id).filter(id => saisissable(id) && etat(id).pret); }
+  function majBarre() {
+    const n = prets().length;
+    $('btnTout').disabled = enCours || !n;
+    $('btnTout').classList.toggle('hidden', !n && !enCours);
+    $('barre').classList.toggle('hidden', !n && !enCours && !$('gMsg').innerHTML);
+    $('btnTout').textContent = n ? 'Envoyer ' + (n > 1 ? 'les ' + n + ' scores prêts' : 'le score prêt') + ' du match ' + match : 'Aucun score prêt à envoyer';
+  }
+  async function transmettre(id, m) {
+    const k = id + '/' + m, b = brouillons[k];
+    const series = b.ser.map(v => MP.parseSerie(v)), s = series.reduce((a, v) => a + v, 0);
+    const actuel = (scores[id] || {})[m];
+    if (actuel && actuel.statut === 'valide') { delete brouillons[k]; throw new Error('ce match vient d\'être validé, il ne peut plus être modifié'); }
+    await db.ref(BASE + '/preuves/' + id + '/' + m).set({ img: b.photo, ts: TS() });
+    await db.ref(BASE + '/scores/' + id + '/' + m).set({ s, series, statut: 'attente', par: 'tireur', note: 'Saisi par le club', ts: TS() });
+    delete brouillons[k];
+  }
+  async function envoyerListe(ids) {
+    if (enCours || !ids.length) return;
+    const m = match;
+    enCours = true; majBarre();
+    let ok = 0; const rates = [];
+    for (const id of ids) {
+      msgIn('gMsg', 'Envoi en cours… ' + (ok + rates.length + 1) + ' / ' + ids.length, 'info');
+      const i = inscrits[id] || {};
+      try { await transmettre(id, m); ok++; }
+      catch (e) {
+        rates.push((i.nom || '') + ' ' + (i.prenom || ''));
+        if (brouillons[id + '/' + m]) brouillons[id + '/' + m].err = 'Envoi refusé : ' + (e.code || e.message);
+      }
+    }
+    enCours = false;
+    tireursDuClub(club).forEach(([id]) => dessinerLigne(id));
+    afficherClub();
+    $('barre').classList.remove('hidden');
+    msgIn('gMsg', (ok ? '✅ ' + ok + ' score' + (ok > 1 ? 's envoyés' : ' envoyé') + ', à valider par l\'organisateur.' : '') +
+      (rates.length ? (ok ? '<br>' : '') + '⚠️ Non envoyé : ' + esc(rates.join(', ')) + '. Vérifiez la connexion et réessayez.' : ''), rates.length ? 'err' : 'ok');
+  }
+  function envoyerUn(id) {
+    const b = brouillon(id), E = etat(id);
+    const n = E.v.findIndex(v => v === null);
+    b.err = n >= 0 ? 'Série ' + (n + 1) + ' : indiquez un nombre entier entre 0 et 100.' : b.lecture ? 'Le justificatif est en cours de lecture.' : !b.photo ? 'Joignez le justificatif (photo ou PDF).' : '';
+    if (b.err) { dessinerLigne(id); return; }
+    envoyerListe([id]);
+  }
+  function envoyerTout() { envoyerListe(prets()); }
+</script>
+</body>
+</html>

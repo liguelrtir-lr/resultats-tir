@@ -6,7 +6,7 @@
   est interdite sans l'autorisation écrite préalable de l'auteur (Code de la propriété
   intellectuelle, art. L.122-4 et L.335-2). Voir le fichier LICENCE.
 -->
-<!-- MATCH POSTAL — Envoi des scores par le tireur ou son club (avec photo de contrôle) — v1.4 — 19/12/2026 : justificatif photo OU PDF (le PDF est converti en image) -->
+<!-- MATCH POSTAL — Envoi des scores par le tireur ou son club (avec photo de contrôle) — v1.5 — 23/12/2026 : choix à l'entrée « tireur » ou « responsable de club » (mp_club.html) -->
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
@@ -38,6 +38,12 @@
     .totalBox { margin-top:10px; padding:10px; border-radius:10px; background:#f6efe2; text-align:center; font-family:'Rajdhani',sans-serif; font-size:1.6rem; font-weight:700; }
     .totalBox small { display:block; font-family:inherit; font-size:.8rem; font-weight:400; color:#7a6d5c; }
     .serTxt { font-size:.75rem; color:#7a6d5c; }
+    .choix { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:14px; margin-top:14px; }
+    .choix a { display:block; box-sizing:border-box; padding:22px 18px; border:2px solid #d9cfbf; border-radius:14px; background:#fffdf8; color:#0f1923; text-decoration:none; text-align:center; }
+    .choix a:hover, .choix a:focus-visible { border-color:var(--bord); background:#fff7e6; outline:none; }
+    .choix .ic { font-size:2.4rem; line-height:1.2; }
+    .choix b { display:block; font-family:'Rajdhani',sans-serif; font-size:1.4rem; line-height:1.2; color:var(--bord); margin:6px 0 4px; }
+    .choix span { font-size:.95rem; color:#6b5f50; }
     input.big { font-family:'Rajdhani',sans-serif; font-size:2rem; font-weight:700; text-align:center; letter-spacing:.05em; }
   </style>
 </head>
@@ -58,10 +64,19 @@
       <div style="font-size:3rem;">⛔</div><div style="font-weight:600;">L'envoi des scores est fermé.</div>
     </div>
 
+    <!-- 0. Choix : tireur ou responsable de club -->
+    <div id="screenChoix" class="card hidden">
+      <h2>Qui envoie les scores ?</h2>
+      <div class="choix">
+        <a href="#tireur" id="choixTireur"><div class="ic" aria-hidden="true">🎯</div><b>Je suis tireur</b><span>J'envoie mes propres scores</span></a>
+        <a href="mp_club.html" id="choixClub"><div class="ic" aria-hidden="true">🏛️</div><b>Je suis responsable de club</b><span>J'envoie les scores de tous les tireurs de mon club</span></a>
+      </div>
+    </div>
+
     <!-- 1. Identification -->
     <form id="screenId" class="card hidden" onsubmit="identifier(event)" novalidate>
       <h2>Identification du tireur</h2>
-      <div class="hint" style="margin-top:0;">Le tireur ou son club saisit le score de chaque match avec un justificatif (photo ou PDF) :
+      <div class="hint" style="margin-top:0;">Le tireur saisit le score de chaque match avec un justificatif (photo ou PDF) :
         écran de la cible électronique ou feuille de comptage officielle. Le score est ensuite <b>validé par l'organisateur</b>.</div>
       <div class="row2">
         <div><label for="idLic">N° de licence <span class="req">*</span></label><input id="idLic" maxlength="20" inputmode="numeric" autocomplete="off"></div>
@@ -69,7 +84,7 @@
       </div>
       <div id="idMsg"></div>
       <button class="main" type="submit">Continuer</button>
-      <div class="hint" style="text-align:center;margin-top:12px;">Pas encore inscrit ? <a href="mp_inscription.html" id="lienInscr">Inscription</a></div>
+      <div class="hint" style="text-align:center;margin-top:12px;">Pas encore inscrit ? <a href="mp_inscription.html" id="lienInscr">Inscription</a><br><a href="#">← Retour au choix tireur / responsable de club</a></div>
     </form>
 
     <!-- 2. Tableau des matches du tireur -->
@@ -120,14 +135,17 @@
   let photoData = null;
   let pret = { i: false, s: false, st: false };
 
-  const VERSION_PAGE = 'v1.4 — 19/12/2026';   // ← à incrémenter à chaque modification de cette page
+  const VERSION_PAGE = 'v1.5 — 23/12/2026';   // ← à incrémenter à chaque modification de cette page
   document.querySelectorAll('.verTxt').forEach(e => e.textContent = VERSION_PAGE);
   $('saisonTxt').textContent = MP.saison();
   $('footClub').textContent = CONFIG.clubName || '';
   $('lienInscr').href = 'mp_inscription.html' + location.search;
+  $('choixClub').href = 'mp_club.html' + location.search;
+  const accueil = () => location.hash === '#tireur' ? 'screenId' : 'screenChoix';
+  window.addEventListener('hashchange', () => { if (location.hash !== '#tireur') { tireur = null; cible = null; } $('screenMatch').classList.add('hidden'); maj(); window.scrollTo(0, 0); });
 
   function show(id) {
-    ['screenLoading', 'screenError', 'screenClosed', 'screenId', 'screenTireur', 'screenMatch']
+    ['screenLoading', 'screenError', 'screenClosed', 'screenChoix', 'screenId', 'screenTireur', 'screenMatch']
       .forEach(s => $(s).classList.toggle('hidden', s !== id));
   }
   function fail(t) { $('errorText').textContent = t; show('screenError'); }
@@ -149,7 +167,7 @@
     if (settings.titre) { $('titre').textContent = settings.titre; document.title = 'Scores — ' + settings.titre; }
     if (settings.saisieOuverte === false) { show('screenClosed'); return; }
     if (!$('screenMatch').classList.contains('hidden')) return;      // ne pas interrompre une saisie
-    if (tireur) afficherTireur(); else show('screenId');
+    if (tireur) afficherTireur(); else show(accueil());
   }
 
   function fichesDuTireur() {
